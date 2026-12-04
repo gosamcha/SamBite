@@ -1,0 +1,12 @@
+{
+  "kind": "discussion",
+  "interests": ["일상 속 과학", "도시와 사회"],
+  "excluded_terms": ["범죄", "범인"],
+  "sources": [{
+    "id": "s1",
+    "title": "Outdoor Lighting Principles — National Park Service",
+    "url": "https://www.nps.gov/subjects/nightskies/outdoor-lighting-principles.htm",
+    "checked_on": "2026-12-04",
+    "summary": "미국 국립공원관리청은 공원의 야외 조명을 설계할 때 빛이 꼭 필요한지 먼저 판단하고, 필요한 곳과 시간에 필요한 만큼만 비추도록 권한다. 빛을 아래로 향하게 하고 광원이 눈높이에 직접 보이지 않도록 가리는 설계를 설명한다. 밝기를 늘리는 것이 반드시 더 안전한 밤을 뜻하지는 않으며 눈부심은 시야를 방해할 수 있다고 설명한다. 타이머와 동작 감지 등은 필요할 때만 조명을 쓰는 방법이다. 이 자료는 모든 장소의 조명을 끄라는 주장이 아니다. 구체적인 범죄 감소율, 특정 동네의 안전 상태, 주민 선호는 이 요약에 없다."
+  }]
+}

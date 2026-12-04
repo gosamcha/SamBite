@@ -15,7 +15,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!response.ok) {
     if (response.status === 401) throw new Error('로그인 시간이 만료됐어요. 다시 로그인해 주세요.');
-    throw new Error('서버 요청을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.');
+    const body=await response.json().catch(()=>null);
+    throw new Error(typeof body?.detail==='string'?body.detail:'서버 요청을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.');
   }
   return response.json() as Promise<T>;
 }

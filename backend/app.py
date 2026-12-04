@@ -102,5 +102,11 @@ def save_interests(body: InterestSelection, subject=Depends(identity), connectio
                            [(user['id'], domain) for domain in ids])
     return {'onboarding_completed': True, 'domain_ids': ids}
 
-from learning import create_router
+from live_learning import create_router
 app.include_router(create_router(identity, database, profile))
+
+from content_jobs import create_router as create_content_router
+app.include_router(create_content_router(identity,database,profile))
+
+from discovery import create_router as create_discovery_router
+app.include_router(create_discovery_router(identity,database,profile))

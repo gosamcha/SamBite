@@ -1,3 +1,4 @@
+import ContentLab from './lab/ContentLab';
 import {LiveLearning} from './LiveLearning';
 import {Onboarding,SavedInterests} from './Onboarding';
 import {apiConfigured} from './api';
@@ -26,5 +27,11 @@ return <div className="layout"><aside><a className="brand" onClick={()=>go('home
 {page==='profile'&&<><Account/>{apiConfigured?<SavedInterests/>:<><span className="eyebrow">MY SAMBITE</span><h1>나의 호기심 지도</h1><p>관심 분야를 골라주세요. 언제든 바꿀 수 있어요.</p><div className="interest-grid">{['과학','심리','사회','역사','예술','언어','기술','생태'].map(f=><button className={interests.includes(f)?'active':''} key={f} onClick={()=>{const next=interests.includes(f)?interests.filter(x=>x!==f):[...interests,f];setInterests(next);localStorage.setItem('sb-interests',JSON.stringify(next))}}>{f}{interests.includes(f)&&<Check size={16}/>}</button>)}</div></>}<div className="feedback"><b>{new Set(records.map(r=>r.id)).size}개의 이야기를 발견했어요.</b><p>오늘은 어떤 새로운 분야를 만나볼까요?</p></div><div className="note">현재는 기기 내 저장 방식입니다. 로그인·개인화 추천·서버 저장은 연결 전이며, 오늘의 세 주제는 고정 예시입니다.</div></>}
 {page==='report'&&<><h1>함께 더 정확하게</h1><p>「{t.title}」에서 확인이 필요한 내용을 알려주세요.</p><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);const reports=read<object[]>('sb-reports',[]);localStorage.setItem('sb-reports',JSON.stringify([...reports,{topicId:active,reason:f.get('reason'),date:today}]));setNotice('이 기기에 신고 내용을 저장했어요. 서버 전송은 아직 연결되지 않았어요.');e.currentTarget.reset()}}><textarea name="reason" required minLength={5} maxLength={2000} placeholder="내용과 이유를 5자 이상 입력해주세요." aria-label="신고 사유"/><button className="primary">신고 내용 저장</button></form>{notice&&<div role="status" className="feedback">{notice}</div>}<button className="secondary" onClick={()=>go('article')}>본문으로 돌아가기</button></>}
 </main><nav>{[{id:'home',label:'오늘',icon:Home},{id:'history',label:'기록',icon:ChartNoAxesColumn},{id:'profile',label:'내 정보',icon:User}].map(n=><button key={n.id} className={page===n.id?'active':''} onClick={()=>go(n.id)}><n.icon size={23}/><span>{n.label}</span></button>)}</nav></div></div>}
-createRoot(document.getElementById('root')!).render(<><RecoveryPanel/><Onboarding>{apiConfigured?<LiveLearning/>:<App/>}</Onboarding></>);
+function Root(){
+ const [hash,setHash]=useState(window.location.hash);
+ React.useEffect(()=>{const changed=()=>setHash(window.location.hash);window.addEventListener('hashchange',changed);return()=>window.removeEventListener('hashchange',changed)},[]);
+ if(hash==='#/lab')return <ContentLab/>;
+ return <><RecoveryPanel/><Onboarding>{apiConfigured?<LiveLearning/>:<App/>}</Onboarding></>;
+}
+createRoot(document.getElementById('root')!).render(<Root/>);
 

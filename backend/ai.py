@@ -3,11 +3,11 @@ import os
 from langchain_anthropic import ChatAnthropic
 
 
-def chat_model(max_tokens=1200):
+def chat_model(max_tokens=1200, timeout=45):
     if not os.getenv('ANTHROPIC_API_KEY') or not os.getenv('ANTHROPIC_MODEL'):
         raise RuntimeError('AI is not configured')
     return ChatAnthropic(model=os.environ['ANTHROPIC_MODEL'], max_tokens=max_tokens,
-                         timeout=45, max_retries=0)
+                         timeout=timeout, max_retries=0)
 
 
 def text_response(messages, max_tokens=1200):
