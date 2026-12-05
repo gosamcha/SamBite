@@ -110,10 +110,11 @@ def create_router(identity,database,profile):
           ARRAY(SELECT d.name FROM public.topic_domains td JOIN public.domains d ON d.id=td.domain_id WHERE td.topic_id=t.id) AS domains
           FROM public.topics t WHERE (t.status='published' OR (t.status='draft' AND EXISTS(SELECT 1 FROM public.articles a WHERE a.topic_id=t.id AND a.body->>'schema_version'='cards-v1')))
           AND EXISTS(SELECT 1 FROM public.articles a WHERE a.topic_id=t.id AND a.generation_status='ready')
-          AND (NOT EXISTS(SELECT 1 FROM public.content_jobs j WHERE j.topic_id=t.id)
+          AND (EXISTS(SELECT 1 FROM public.shared_topics st WHERE st.topic_id=t.id) OR NOT EXISTS(SELECT 1 FROM public.content_jobs j WHERE j.topic_id=t.id)
             OR EXISTS(SELECT 1 FROM public.content_jobs j WHERE j.topic_id=t.id AND j.user_id=%s)) ORDER BY t.id DESC LIMIT 100''',(user['id'],)).fetchall()
 
     def accessible(connection,user_id,topic_id):
+        if connection.execute('SELECT 1 FROM public.shared_topics WHERE topic_id=%s',(topic_id,)).fetchone():return
         job=connection.execute('SELECT user_id FROM public.content_jobs WHERE topic_id=%s',(topic_id,)).fetchone()
         if job and job['user_id']!=user_id:raise HTTPException(404,'주제를 찾을 수 없어요.')
 
@@ -131,6 +132,7 @@ def create_router(identity,database,profile):
         session,_,article=owned(connection,subject,session_id,False)
         info=connection.execute('SELECT title,kind FROM public.topics WHERE id=%s',(session['topic_id'],)).fetchone()
         result=serialize_article(connection,{**article,**info})
+        result['rating']=session['rating']
         result['attempts']=attempts(connection,session_id,private_cards(connection,article))
         return result
 
@@ -276,7 +278,7 @@ def create_router(identity,database,profile):
     @router.get('/history')
     def history(subject=Depends(identity),connection=Depends(database)):
         user=profile(connection,subject)
-        return connection.execute('''SELECT s.id,s.topic_id,s.article_id,s.completion_local_date,t.title,t.kind
+        return connection.execute('''SELECT s.id,s.topic_id,s.article_id,s.completion_local_date,s.rating,t.title,t.kind
           FROM public.learning_sessions s JOIN public.topics t ON t.id=s.topic_id
           WHERE s.user_id=%s AND s.completed_at IS NOT NULL AND s.mode='live' ORDER BY s.completed_at DESC LIMIT 100''',(user['id'],)).fetchall()
     return router

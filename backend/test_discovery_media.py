@@ -57,3 +57,25 @@ def test_discovery_endpoints_require_authentication():
     client=TestClient(app.app)
     assert client.get('/api/discovery/today').status_code==401
     assert client.post('/api/discovery/preview').status_code==401
+
+
+def test_cover_only_uses_sources_relevant_to_selected_topic():
+    draft={'selected_topic':{'source_ids':['s2']},'cards':[{'id':'r2','type':'reading','source_ids':['s2']}]}
+    unrelated=image_record(sample_image(),'s1','열기관')
+    attach_images(draft,[unrelated])
+    assert draft['cover_image'] is None and not draft['cards'][0].get('image')
+
+def test_daily_creation_quota_is_enforced():
+    from uuid import uuid4
+    from fastapi import FastAPI
+    from content_jobs import create_router
+    class Connection:
+        def execute(self,sql,params=None):
+            if 'INSERT INTO' in sql:raise AssertionError('Quota exceeded: must not insert')
+            result=Mock()
+            result.fetchone.return_value=({'slots':[{'query':'카그라스 증후군','kind':'interest'}]} if 'SELECT slots' in sql else {'total':6,'own':6} if 'count(*)' in sql else None)
+            return result
+    connection=Connection();testapp=FastAPI()
+    testapp.include_router(create_router(lambda:uuid4(),lambda:connection,lambda *a,**kw:{'id':1}))
+    response=TestClient(testapp).post('/api/content/jobs',json={'request_id':str(uuid4()),'query':'카그라스 증후군','kind':'interest'})
+    assert response.status_code==429

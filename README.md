@@ -1,18 +1,323 @@
-## Getting Started
+# SamBite · 삼바이트
 
-Welcome to the VS Code Java world. Here is a guideline to help you get started to write Java code in Visual Studio Code.
+**하루 세 가지 질문으로, 익숙한 관심사 밖의 지식을 발견하는 교양 학습 웹앱입니다.**
 
-## Folder Structure
+SamBite는 흥미형·토론형·융합형 주제를 하루에 하나씩 제안합니다. 사용자는 짧은 카드를 읽고, 중간 퀴즈에 답하고, AI와 의견을 주고받으며 자신의 생각을 확장할 수 있습니다.
 
-The workspace contains two folders by default, where:
+- [서비스 주소](https://sambite-topaz.vercel.app/)
+- 개인 풀스택 프로젝트 / 개발 중인 MVP
+- 이 문서는 **저장소의 구현 상태**를 설명합니다. 배포 사이트에는 마지막 배포 버전에 따라 일부 변경이 아직 반영되지 않았을 수 있습니다.
 
-- `src`: the folder to maintain sources
-- `lib`: the folder to maintain dependencies
+## 기획 배경
 
-Meanwhile, the compiled output files will be generated in the `bin` folder by default.
+사람들은 평소 익숙한 관심사 위주의 정보를 반복해서 소비하기 쉽습니다. 새로운 분야를 탐색하려면 무엇을 알아볼지부터 직접 정해야 하고, 짧은 정보를 읽더라도 자신의 의견이나 다른 분야의 지식과 연결하기는 어렵습니다.
 
-> If you want to customize the folder structure, open `.vscode/settings.json` and update the related settings there.
+SamBite는 이 탐색 부담을 줄이기 위해 기획했습니다. 매일 세 주제를 먼저 제안하고, 사용자가 글을 읽는 중에도 계속 생각하고 반응하도록 구성했습니다. 긴 아티클을 끝까지 읽은 뒤 문제를 푸는 방식에서, **본문 두 장마다 질문 한 개를 만나는 카드형 학습**으로 발전시켰습니다.
 
-## Dependency Management
+주요 대상은 이동 중이나 수업·업무 사이에 짧게 새로운 지식을 접하고 싶은 대학생과 사회 초년생입니다. 아직 실제 사용자 확보나 운영 성과를 검증한 서비스는 아니며, 학습 흐름과 AI 연동을 구현하고 사용성을 개선하는 단계입니다.
 
-The `JAVA PROJECTS` view allows you to manage your dependencies. More details can be found [here](https://github.com/microsoft/vscode-java-dependency#manage-dependencies).
+## 사용 흐름
+
+1. 로그인 후 처음 한 번 관심 분야를 선택합니다. 이후에는 내 정보에서 수정할 수 있습니다.
+2. 오늘의 발견에서 흥미형·토론형·융합형 주제를 각각 하나씩 확인합니다.
+3. 저장된 콘텐츠가 있으면 다시 사용하고, 없으면 자료 검색과 본문 생성을 진행합니다.
+4. 본문 6장과 중간 퀴즈 3개를 차례로 읽고 답합니다.
+5. 토론형은 AI와 의견을 주고받습니다. 현재 완료 조건은 AI 응답 두 차례입니다.
+6. 학습을 완료하면 기록이 저장됩니다. 하루 한 주제 이상 완료하면 일일 달성으로 표시합니다.
+
+| 유형 | 학습 방향 |
+| --- | --- |
+| 흥미형 | 예상과 다른 현상의 이유를 이해하기 |
+| 토론형 | 가치가 충돌하는 상황에서 자신의 이유를 말하고 다른 관점 살피기 |
+| 융합형 | 서로 다른 분야의 개념이 연결되는 지점 발견하기 |
+
+## 구현한 기능
+
+### 하루 세 주제 추천
+
+- 사람이 정리한 **24개 개념 후보와 8개 분야**를 기반으로 추천합니다.
+- 관심 분야, 아직 학습을 완료하지 않은 분야, 연결 분야를 고려합니다.
+- 세 유형에 추천 이유를 무작위로 배정하여 유형과 분야가 항상 같은 조합이 되지 않게 했습니다.
+- 가능한 경우 미탐색 분야를 포함하고, 같은 날의 중복 개념을 제외합니다. 최근 14일에 제안한 개념은 덜 선택되도록 합니다.
+- 사용자와 날짜에 따라 결과를 DB에 저장하여 같은 날 다시 접속해도 세 주제가 유지됩니다.
+- 모든 분야를 이미 학습한 경우에는 미탐색이라고 표시하지 않고 재발견으로 안내합니다.
+
+이 단계는 규칙 기반 추천입니다. AI가 매일 무제한으로 새로운 개념을 발굴하는 구조나 임베딩 기반 추천 모델은 아직 아닙니다. AI는 선택한 개념의 검색 근거를 바탕으로 세부 주제와 본문을 작성합니다.
+
+### 카드형 본문과 중간 퀴즈
+
+- 본문 2장 → 퀴즈 1개를 세 번 반복합니다.
+- 버튼, 좌우 방향키, 모바일 밀기 동작으로 카드를 넘길 수 있습니다.
+- 비전공자에게 필요한 용어를 쉽게 풀이하고 계산 문제를 제한하는 프롬프트·출력 검사를 적용했습니다.
+- 새 콘텐츠의 선택지를 저장 전에 재배치하여 세 문제의 정답 위치를 A·B·C에 분산합니다. 이후 읽을 때마다 순서를 바꾸지는 않습니다.
+- 정답과 해설은 서버에서 채점한 뒤 제공합니다. 최초 답변과 읽던 위치를 저장합니다.
+- 과거 기록은 당시 본문 버전을 다시 열므로, 이후 콘텐츠가 바뀌어도 이전 답변과 연결이 유지됩니다.
+
+### 실제 AI 토론
+
+- Claude에 본문, 출처 발췌, 사용자의 의견, 이전 대화를 함께 전달합니다.
+- 사용자의 의견에 반응하고 다른 관점과 후속 질문을 제시하도록 구성했습니다.
+- 개인별 대화 기록을 저장하며 다른 사용자의 대화와 분리합니다.
+- 중복 전송 방지, 응답 실패 시 재시도, 오래 멈춘 요청 복구와 호출 횟수 제한을 적용했습니다.
+
+### 자료 검색, RAG, 원문 대조
+
+현재 검색 대상은 **한국어·영어 Wikipedia**입니다.
+
+1. 관련 문서를 최대 세 개 검색합니다.
+2. 원문을 문단으로 나누고 검색어와 관련된 문단을 선택합니다.
+3. 발췌와 출처 URL을 주제·본문 생성 입력에 포함합니다.
+4. 생성된 도입과 카드의 주장을 별도 AI 호출로 원문과 대조합니다.
+5. AI가 제시한 인용문이 수집한 발췌에 실제 존재하는지 코드로 확인합니다.
+
+이 방식은 **문단 키워드 검색 기반 RAG**입니다. 원문 문단 검색에는 임베딩을 사용하지 않습니다. 아래 공통 콘텐츠 검색에는 Voyage 임베딩을 별도로 사용합니다. 원문 대조 역시 독립적인 사실 검증이나 출처 자체의 정확성을 보장하지 않습니다.
+
+현재 원문과 명백히 충돌하는 결과는 저장을 차단하지만, 근거가 부족한 결과는 경고와 함께 저장할 수 있습니다. 이는 기획서의 ‘근거 부족 시 저장하지 않음’보다 완화된 동작이며 개선 과제로 남겨두었습니다.
+
+### 공개 이미지
+
+- Wikipedia 문서에 연결된 Wikimedia Commons 이미지를 찾습니다.
+- 허용한 라이선스 메타데이터와 이미지 주소를 확인하고 저작자·라이선스·원문 링크를 표시합니다.
+- 주제별 썸네일과 일부 본문 카드에 이미지를 배치합니다. 본문에서는 같은 이미지를 반복해서 넣지 않습니다.
+- 적절한 이미지를 찾지 못하면 주제별 텍스트 표지를 사용합니다. 관련 개념의 이미지는 관련 자료임을 표시합니다.
+
+이미지 검색 결과의 관련성과 품질은 주제에 따라 차이가 있어 수동 검토가 필요합니다. [Wikimedia Commons 재사용 안내](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia)를 기준으로 출처와 이용 조건을 확인할 수 있도록 구성했습니다.
+
+### 개발자 시연 모드
+
+**내 정보 → 개발자 시연 모드 → 시연 모드 열기**에서 접근합니다.
+
+- ‘세 주제 다시 뽑기’로 세 유형의 추천을 새로 확인합니다. 이 동작은 AI를 호출하지 않습니다.
+- 주제를 골라 원문 검색 → 이미지 검색 → 세부 후보 선택 → 본문·퀴즈 생성 → 원문 대조 → 저장 과정을 시연합니다.
+- 특정 개념을 직접 입력하는 테스트 도구와 이전 생성 작업을 이어가는 목록을 제공합니다.
+- 시연 후보를 바꿔도 일반 홈의 당일 추천은 바뀌지 않습니다.
+
+이 모드는 DB에 등록한 관리자만 접근합니다. 화면뿐 아니라 서버 API에서도 권한을 검사합니다. 관리자의 콘텐츠 생성에는 앱의 일일 작업·호출 횟수 제한을 적용하지 않습니다. 제공사의 잔액·속도 제한은 적용되며, 토론의 별도 제한은 유지됩니다. 공통 캐시를 무시하고 새로 만드는 시연 옵션도 제공합니다.
+
+### 공통 콘텐츠와 의미 기반 중복 검색
+
+- 정규화한 검색어와 유형이 같으면 기존 공통 콘텐츠를 즉시 재사용합니다.
+- 정확히 같은 검색어가 없으면 Voyage `voyage-4-lite`로 512차원 임베딩을 생성합니다.
+- 같은 유형의 최근 공통 콘텐츠 최대 1,000개와 코사인 유사도를 비교합니다. 0.88 이상인 최상위 후보는 Claude로 학습 목표가 같은지 추가 확인한 뒤 재사용합니다.
+- 관련 분야라는 이유만으로 합치지 않습니다. 재사용한 검색어는 별칭으로 저장하여 다음부터 외부 호출 없이 찾습니다.
+- 벡터는 PostgreSQL 배열에 저장합니다. 현재는 소규모 데이터용 애플리케이션 비교이며 pgvector 인덱스는 사용하지 않습니다.
+- 키가 없거나 임베딩 제공사가 실패하면 정확 일치 캐시는 유지하고 의미 비교는 건너뜁니다. 관리자 화면에서 설정 상태와 기존 콘텐츠의 임베딩 누락 수를 확인하고 색인할 수 있습니다.
+
+**설정 상태:** 의미 비교 코드는 구현되어 있지만, 개발 환경의 Voyage 키가 아직 없어 실제 제공사 호출 검증은 남아 있습니다. 모의 임베딩을 이용한 DB 재사용·별칭 저장·다른 학습 목표 제외 검사는 통과했습니다.
+
+### 별점과 오류 신고
+
+- 완료한 본인 학습에 1~5점을 저장하거나 평가를 지울 수 있습니다. 미평가는 낮은 점수로 취급하지 않습니다.
+- 분야별 평균 별점을 이후 추천의 약한 가중치로 반영합니다. 이미 저장된 오늘의 추천은 바꾸지 않습니다.
+- 읽은 본문 버전과 신고 사유를 저장하며, 같은 요청의 재전송은 중복 신고를 만들지 않습니다.
+- 사용자는 자기 신고와 처리 결과를 확인하고, 관리자는 확인 중·수정 완료·검토 후 종결 상태와 처리 설명을 저장합니다.
+
+## 기술 구성
+
+| 영역 | 사용 기술 |
+| --- | --- |
+| 화면 | React 19, TypeScript, Vite, CSS |
+| 서버 | Python, FastAPI, Pydantic |
+| DB / 인증 | Supabase PostgreSQL, Supabase Auth, psycopg |
+| AI | Claude API, LangChain ChatAnthropic |
+| 임베딩 | Voyage API, PostgreSQL 배열, 코사인 유사도 |
+| 자료 / 이미지 | MediaWiki API, Wikipedia, Wikimedia Commons |
+| 검증 | pytest, FastAPI TestClient, 실제 PostgreSQL 롤백 통합 테스트 |
+| 배포 구성 | Vercel 프런트엔드·백엔드 프로젝트 |
+
+```mermaid
+flowchart LR
+    UI[React 모바일 웹] -->|로그인| Auth[Supabase Auth]
+    UI -->|Bearer 토큰| API[FastAPI]
+    API -->|인증 확인| Auth
+    API --> DB[(PostgreSQL)]
+    API --> Wiki[Wikipedia 원문 검색]
+    API --> Commons[Commons 이미지 메타데이터]
+    API --> Voyage[Voyage 임베딩]
+    API --> LC[LangChain]
+    LC --> Claude[Claude API]
+```
+
+AI 키와 DB 접속 정보는 서버 환경변수에서만 읽습니다. 브라우저는 API를 통해 학습 데이터에 접근하고, 서버에서 인증과 사용자 소유권을 확인합니다.
+
+## 구현 과정에서 고려한 점
+
+**읽는 부담을 줄이는 방식**
+
+초기에는 긴 아티클과 마지막 퀴즈 형태였지만, 본문을 짧은 카드로 나누고 질문을 중간에 배치했습니다. 수식이나 계산보다 상황의 이해를 묻도록 조정했고, 용어보다 맥락을 먼저 소개하도록 프롬프트를 수정했습니다. 처리 상태가 나타날 때 화면이 밀리는 문제는 고정된 얇은 진행 표시로 바꿨습니다.
+
+**AI 실패를 전제로 한 생성 과정**
+
+모델의 응답이 항상 형식과 길이 기준을 만족하지는 않습니다. 생성 단계를 DB에 저장하고, 본문 형식 오류나 출력 잘림에 한 번만 자동 보정을 시도합니다. 보정은 별도 요청으로 분리하여 긴 호출 두 개가 하나의 배포 함수 시간 제한을 넘지 않도록 했습니다. 사용 한도, 키 설정, 시간 초과, 형식 오류는 구분해서 안내합니다.
+
+**비용과 중복 요청**
+
+동일 개념·유형의 본문을 사용자 사이에서 공통으로 재사용합니다. 생성 중인 동일 요청은 기존 작업의 결과를 기다리며, 실행 토큰과 DB 잠금으로 중복 게시를 방지합니다. 개인 학습 기록과 토론은 공유하지 않습니다.
+
+| 최근 24시간 제한 | 현재 기준 |
+| --- | --- |
+| 일반 사용자 새 생성 작업 | 사용자당 6개 / 전체 15개 (관리자 생성 제외) |
+| AI 호출 | 사용자당 30회 / 전체 100회 (관리자의 콘텐츠 생성 호출 제외) |
+| 토론 | 세션당 응답 최대 8회 / 사용자당 성공 응답 최대 20회 |
+| 자동 보정 / 수동 재시도 | 본문 자동 보정 1회 / 작업별 수동 재시도 최대 2회 |
+
+횟수 제한은 달러 비용의 정확한 상한이 아닙니다. 실패와 보정 호출도 사용량에 포함될 수 있습니다.
+
+## 로컬 실행
+
+Node.js, Python 3.11 이상, Supabase 프로젝트와 사용 가능한 Claude API 키가 필요합니다.
+
+### 1. 환경변수
+
+프로젝트 루트의 `.env.example`을 `.env.local`로 복사해 설정합니다.
+
+```dotenv
+VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLISHABLE_KEY
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+`backend/.env.example`을 `backend/.env`로 복사해 설정합니다.
+
+```dotenv
+DATABASE_URL=YOUR_POSTGRES_CONNECTION_STRING
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLISHABLE_KEY
+ANTHROPIC_API_KEY=YOUR_SERVER_API_KEY
+ANTHROPIC_MODEL=YOUR_AVAILABLE_CLAUDE_MODEL_ID
+FRONTEND_ORIGINS=http://localhost:5173
+VOYAGE_API_KEY=YOUR_SERVER_VOYAGE_KEY
+VOYAGE_MODEL=voyage-4-lite
+```
+
+실제 키나 DB 비밀번호는 저장소에 올리지 않습니다. `VITE_` 환경변수에는 브라우저에 공개해도 되는 설정만 넣습니다.
+
+### 2. 데이터베이스
+
+**새 Supabase DB**에서는 SQL Editor 등으로 다음 순서로 실행합니다.
+
+1. `db/001_supabase_initial.sql`
+2. `db/003_seed_domains.sql`
+3. `db/004_live_content.sql`
+4. `db/005_daily_discovery.sql`
+5. `db/006_shared_admin_feedback.sql`
+
+`db/002_existing_schema_auth.sql`은 기존 초기 스키마에 인증을 추가하는 별도 경로입니다. `001`에는 인증 설정이 포함되어 있으므로 둘을 연속 실행하지 않습니다. 기존 DB에 `001`을 다시 적용하지 않습니다. 상세 초기 인증 설정은 [Supabase 설정 문서](docs/supabase-setup.md)를 참고하세요.
+
+승인된 학습 예시 세 개를 추가하려면 서버 의존성을 설치한 뒤 `backend`에서 `python migrate_live.py --apply`를 실행합니다. 이 명령은 `004`와 예시 데이터를 준비하며 `005`, `006`은 별도로 적용해야 합니다.
+
+### 3. 서버
+
+아래는 Windows PowerShell 예시입니다.
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app:app --reload --host 127.0.0.1 --port 8000
+```
+
+- 상태 확인: `http://localhost:8000/health`
+- API 명세: `http://localhost:8000/docs`
+
+### 4. 화면
+
+별도 터미널에서 프로젝트 루트 기준으로 실행합니다.
+
+```powershell
+npm ci
+npm run dev
+```
+
+`http://localhost:5173/#/`에서 실제 앱을 확인합니다. `/#/lab`은 기존 콘텐츠 형식을 검토하던 실험 화면입니다. 실제 서버 연결에는 `VITE_API_BASE_URL` 설정이 필요합니다.
+
+### 관리자 및 임베딩 설정
+
+앱에 회원가입한 계정을 서버에서 명시적으로 등록합니다. 사용자 화면에는 관리자 승격 기능이 없습니다.
+
+```powershell
+cd backend
+python bootstrap_shared.py --apply --admin-email YOUR_ADMIN_EMAIL
+```
+
+이 명령은 `006` 마이그레이션을 적용하고 지정 계정만 관리자로 등록합니다. 기존 본인 계정이 생성한 목록 내 교양 콘텐츠를 공통 캐시에 등록하려면 `--share-own-catalog` 옵션을 추가합니다. 개인 대화나 기록은 공유하지 않습니다.
+
+[Voyage 대시보드](https://dash.voyageai.com/)에서 키를 발급받아 `backend/.env`와 **백엔드 Vercel 프로젝트**의 `VOYAGE_API_KEY`에 설정합니다. Claude 키와 별개입니다. 서버 재시작 또는 재배포 후 관리자 시연 모드의 임베딩 색인을 실행합니다. 모델을 바꾸면 해당 모델의 색인을 다시 생성해야 합니다.
+
+## 검증
+
+```powershell
+# 프로젝트 루트
+npm run build
+
+# backend의 가상환경을 사용하는 경우
+cd backend
+.\.venv\Scripts\python.exe -m pip install pytest
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+단위 테스트는 외부 AI를 호출하지 않으며, 스키마·퀴즈 순서·정답 비공개·인증·출처 인용·추천 다양성·이미지 조건 등을 확인합니다.
+
+실제 DB 통합 테스트는 이미 가입한 본인 계정을 지정해서 실행합니다. 지정 계정은 관리자로 등록되어 있어야 합니다. 외부 AI·검색·임베딩은 대체 응답을 사용하며, 임시 두 번째 테스트 계정을 포함한 DB 쓰기는 마지막에 롤백합니다.
+
+```powershell
+# backend에서 실행
+$env:SAMBITE_TEST_EMAIL='YOUR_TEST_ACCOUNT_EMAIL'
+.\.venv\Scripts\python.exe verify_live.py
+```
+
+2026-12-05 업데이트에서 단위 테스트 55개, 프런트엔드 빌드와 DB 통합 검사를 통과했습니다. 로컬 브라우저에서 관리자 도구와 학습 기록의 별점·신고 폼을 확인했으며, 모바일 너비 390px에서 가로 넘침이 없었습니다. 추가 검사는 신고·별점·관리자 API 차단·다른 계정의 공통 글 재사용·개인 대화 분리·의미 일치/불일치·생성 중인 작업 재사용을 포함합니다. DB 통합 테스트로 학습·대화 저장, 생성·자동 보정 단계, 중복 요청과 일일 추천 고정을 검증했습니다. 실제 브라우저에서도 Claude 토론과 원문 검색 기반 생성, 공개 이미지 표시를 확인했습니다. 모바일 너비 390px에서는 홈 카드 3개와 가로 넘침이 없는 것을 확인했습니다. 외부 서비스 장애나 모든 주제의 콘텐츠 품질을 보장하는 검증은 아닙니다.
+
+## 저장소 구조
+
+```text
+src/
+  LiveLearning.tsx          실제 학습 앱과 개발자 시연 모드
+  TopicMedia.tsx            주제 표지·본문 이미지·출처 표시
+  LessonIllustrations.tsx   승인 예시의 상호작용 설명 그림
+  Account.tsx              인증·계정 화면
+  Onboarding.tsx           최초 관심 분야 선택
+  lab/                     콘텐츠 형식 실험 화면
+backend/
+  app.py                   인증·프로필 및 라우터 연결
+  discovery.py             일일 추천·분야 연결표·후보 목록
+  shared_cache.py          사용자 간 공통 콘텐츠 조회·등록
+  embeddings.py            Voyage 임베딩·유사도·학습 목표 비교
+  feedback.py              별점·오류 신고·관리자 처리
+  admin_access.py          관리자 권한 검사
+  admin_embeddings.py      기존 콘텐츠 임베딩 색인
+  bootstrap_shared.py      관리자 초기 등록
+  live_learning.py         학습·채점·토론·기록 API
+  content_jobs.py          저장 가능한 단계별 생성 작업
+  content_prompts.py       편집·주제·본문 프롬프트
+  content_models.py        구조화 응답과 읽기 흐름 검증
+  content_generation.py    Claude 호출과 퀴즈 재배치
+  retrieval.py             문서 검색과 문단 검색
+  grounding.py             원문 대조와 인용문 검사
+  media_search.py          공개 이미지 조회와 조건 검사
+  test_*.py                단위 테스트
+  verify_live.py           실제 DB 롤백 통합 테스트
+db/                        SQL 스키마·마이그레이션
+docs/                      설정·구현 기록·기획 대비 점검
+```
+
+## 남은 과제
+
+- Voyage 키 등록 후 실제 임베딩 API 호출과 유사도 임계값의 품질 검증
+
+- 공식 기관·학술기관·박물관 등 우선 출처 확장
+- 근거가 부족한 결과의 저장 정책 강화와 콘텐츠 검토 흐름
+- 출처의 발행일·조회일 표시와 이미지 관련성 검토 개선
+- 실제 사용자 테스트, 사용성·학습 효과 평가, 배포 환경 최종 확인
+
+현재는 요청마다 다음 단계를 진행하는 구조입니다. 브라우저를 닫아도 전체 생성 과정이 독립적으로 끝까지 실행되는 백그라운드 작업 큐는 아닙니다.
+
+기획서와 실제 구현의 차이 및 우선순위는 [구현 점검 기록](docs/plan-audit-2026-12-04.txt)에 정리했습니다.
+
+## 배포
+
+프런트엔드와 FastAPI 백엔드를 각각 Vercel 프로젝트로 연결합니다. 프런트의 `VITE_API_BASE_URL`은 배포된 백엔드 주소, 백엔드의 `FRONTEND_ORIGINS`는 허용할 프런트 주소로 설정합니다. 백엔드 키와 DB 연결 정보는 백엔드 프로젝트 환경변수에만 등록합니다.
+
+`backend/vercel.json`에는 함수 실행 시간 180초를 설정했습니다. 실제 배포 환경의 제한과 환경변수 적용 여부는 배포 후 확인해야 합니다. 코드 변경과 DB 마이그레이션을 반영한 뒤 로그인 → 오늘의 추천 → 본문 → 퀴즈·토론 → 기록까지 확인하는 것을 배포 완료 기준으로 삼습니다.
+
+새 카드 콘텐츠는 구 배포 API와의 형식 충돌을 피하기 위해 `topics.status=draft`, `articles.generation_status=ready` 조합으로 저장합니다. 새 API가 `cards-v1` 형식을 판단해 제공합니다. 이 값만 보고 미완성 콘텐츠로 판단하지 않도록 주의합니다.

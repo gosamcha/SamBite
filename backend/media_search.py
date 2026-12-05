@@ -66,10 +66,16 @@ def find_images(sources,query=None):
 
 def attach_images(draft,images):
     """Never call a related photograph proof of a specific example or diagnosis."""
+    readings=[c for c in draft['cards'] if c['type']=='reading']
+    selected=set(draft.get('selected_topic',{}).get('source_ids',[]))
+    referenced={sid for c in readings for sid in c.get('source_ids',[])}
+    images=[i for i in images if i['source_id'] in referenced and (not selected or i['source_id'] in selected)]
+    images=sorted(images,key=lambda i:sum(i['source_id'] in c.get('source_ids',[]) for c in readings),reverse=True)
     draft['cover_image']=images[0] if images else None
     draft['media_status']='found' if images else 'unavailable'
     used=set()
     for card in draft['cards']:
+        card.pop('image',None)
         if card['type']!='reading' or card['id'] not in ('r2','r4','r6'):continue
         image=next((i for i in images if i['source_id'] in card.get('source_ids',[]) and i['url'] not in used),None)
         if image:

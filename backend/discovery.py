@@ -5,6 +5,8 @@ from zoneinfo import ZoneInfo
 from uuid import uuid4
 from fastapi import APIRouter,Depends,HTTPException
 from psycopg.types.json import Jsonb
+from admin_access import require_admin
+from shared_cache import find_exact
 
 # Explicit cross-domain links; no invented semantic similarity scores.
 LINKS={'과학':['기술','생태','심리'],'심리':['과학','예술','사회'],'사회':['역사','기술','심리'],
@@ -37,7 +39,7 @@ CATALOG=[
  ('활판 인쇄','글자를 복제하는 기술이 사회를 바꾼 방법',['역사','기술'],['interest','fusion']),
 ]
 
-def pick_slots(interests,completed,recent,seed):
+def pick_slots(interests,completed,recent,seed,ratings=None):
     rng=random.Random(seed); kinds=['interest','discussion','fusion'];rng.shuffle(kinds)
     reasons=['unexplored','interest','connected'];used=set();slots=[]
     connected={d for i in interests for d in LINKS.get(i,[])}-set(interests)
@@ -45,7 +47,7 @@ def pick_slots(interests,completed,recent,seed):
         pool=[x for x in CATALOG if kind in x[3] and x[0] not in used]
         def score(x):
             ds=set(x[2]); preferred=bool(ds-set(completed)) if reason=='unexplored' else bool(ds&set(interests)) if reason=='interest' else bool(ds&connected)
-            return (preferred,x[0] not in recent,rng.random())
+            return (preferred,x[0] not in recent,rng.random()+sum((ratings or {}).get(d,0) for d in ds)*0.12)
         selected=max(pool,key=score);used.add(selected[0])
         actual=reason
         if reason=='unexplored' and not set(selected[2])-set(completed):actual='rediscovery'
@@ -61,14 +63,15 @@ def context(connection,user_id):
 
 def hydrate(connection,user_id,slots):
     for slot in slots:
-        # Reuse only this user's generated content or shared editorial catalog.
-        row=connection.execute('''SELECT t.id,t.title,a.body FROM public.content_jobs j
-          JOIN public.topics t ON t.id=j.topic_id JOIN public.articles a ON a.topic_id=t.id
-          WHERE j.user_id=%s AND j.query=%s AND j.kind=%s AND j.stage='done'
-          AND t.status<>'hidden' AND a.generation_status='ready' ORDER BY a.version DESC LIMIT 1''',
-          (user_id,slot['query'],slot['kind'])).fetchone()
+        row=find_exact(connection,slot['query'],slot['kind'])
         if row:slot.update(topic_id=row['id'],title=row['title'],image=row['body'].get('cover_image') or slot.get('image'))
     return slots
+
+def rating_preferences(connection,user_id):
+    rows=connection.execute("""SELECT d.name,avg(s.rating)-3 AS preference FROM public.learning_sessions s
+      JOIN public.topic_domains td ON td.topic_id=s.topic_id JOIN public.domains d ON d.id=td.domain_id
+      WHERE s.user_id=%s AND s.completed_at IS NOT NULL AND s.rating IS NOT NULL GROUP BY d.name""",(user_id,)).fetchall()
+    return {r['name']:float(r['preference']) for r in rows}
 
 def create_router(identity,database,profile):
     router=APIRouter(prefix='/api/discovery')
@@ -77,7 +80,7 @@ def create_router(identity,database,profile):
         user=profile(connection,subject,lock=True)
         day=datetime.now(ZoneInfo(user.get('timezone') or 'Asia/Seoul')).date()
         row=connection.execute('SELECT slots FROM public.discovery_days WHERE user_id=%s AND local_date=%s',(user['id'],day)).fetchone()
-        slots=row['slots'] if row else pick_slots(*context(connection,user['id']),hashlib.sha256(f'{user["id"]}:{day}'.encode()).hexdigest())
+        slots=row['slots'] if row else pick_slots(*context(connection,user['id']),hashlib.sha256(f'{user["id"]}:{day}'.encode()).hexdigest(),rating_preferences(connection,user['id']))
         slots=hydrate(connection,user['id'],slots)
         connection.execute('''INSERT INTO public.discovery_days(user_id,local_date,slots) VALUES(%s,%s,%s)
           ON CONFLICT(user_id,local_date) DO UPDATE SET slots=EXCLUDED.slots''',(user['id'],day,Jsonb(slots)))
@@ -87,7 +90,8 @@ def create_router(identity,database,profile):
     @router.post('/preview')
     def preview(subject=Depends(identity),connection=Depends(database)):
         user=profile(connection,subject)
-        return {'slots':hydrate(connection,user['id'],pick_slots(*context(connection,user['id']),str(uuid4())))}
+        require_admin(connection,user['id'])
+        return {'slots':hydrate(connection,user['id'],pick_slots(*context(connection,user['id']),str(uuid4()),rating_preferences(connection,user['id'])))}
 
     @router.post('/today/media/{kind}')
     def media(kind:str,subject=Depends(identity),connection=Depends(database)):

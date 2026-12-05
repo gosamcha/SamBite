@@ -76,7 +76,8 @@ def me(subject=Depends(identity), connection=Depends(database)):
     user = profile(connection, subject)
     interests = connection.execute('''SELECT d.id, d.name FROM public.user_interests ui
         JOIN public.domains d ON d.id=ui.domain_id WHERE ui.user_id=%s ORDER BY d.id''', (user['id'],)).fetchall()
-    return {**user, 'interests': interests, 'onboarding_completed': bool(interests)}
+    from admin_access import is_admin
+    return {**user, 'is_admin':is_admin(connection,user['id']), 'interests': interests, 'onboarding_completed': bool(interests)}
 
 
 @app.get('/api/domains')
@@ -110,3 +111,9 @@ app.include_router(create_content_router(identity,database,profile))
 
 from discovery import create_router as create_discovery_router
 app.include_router(create_discovery_router(identity,database,profile))
+
+from feedback import create_router as create_feedback_router
+app.include_router(create_feedback_router(identity,database,profile))
+
+from admin_embeddings import create_router as create_embedding_router
+app.include_router(create_embedding_router(identity,database,profile))

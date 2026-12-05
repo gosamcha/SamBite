@@ -8,6 +8,11 @@ from content_generation import propose_topics,generate_lesson,GenerationError
 from media_search import find_images,attach_images
 from discovery import CATALOG
 from retrieval import search_evidence
+from admin_access import is_admin,require_admin
+from shared_cache import find_exact,semantic_candidates,register,alias_done,add_alias
+from embeddings import normalize_query,cache_key,embed,configured,EmbeddingError,confirm_equivalence
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from grounding import check_grounding
 
 
@@ -15,16 +20,27 @@ def job_view(row):
     data=row['data']
     return {k:row.get(k) for k in ('id','kind','query','stage','running','topic_id','error','updated_at')} | {
         'candidates':data.get('candidates',[]),'sources':data.get('sources',[]),
-        'verification':data.get('verification'), 'error_code':data.get('error_code'), 'stale':row.get('stale',False)}
+        'cache_hit':data.get('cache_hit'),'embedding_status':data.get('embedding_status'),'verification':data.get('verification'), 'error_code':data.get('error_code'), 'stale':row.get('stale',False)}
 
 
 def reserve_call(connection,user_id,purpose):
+    if purpose.startswith('generation:') and is_admin(connection,user_id):
+        connection.execute('INSERT INTO public.ai_calls(user_id,purpose) VALUES(%s,%s)',(user_id,purpose));return
     connection.execute('SELECT pg_advisory_xact_lock(807124)')
     counts=connection.execute('''SELECT count(*) AS total,count(*) FILTER(WHERE user_id=%s) AS own
-      FROM public.ai_calls WHERE created_at>now()-interval '24 hours' ''',(user_id,)).fetchone()
+      FROM public.ai_calls c WHERE created_at>now()-interval '24 hours' AND NOT (purpose LIKE 'generation:%%' AND EXISTS(SELECT 1 FROM public.app_admins ad WHERE ad.user_id=c.user_id)) ''',(user_id,)).fetchone()
     if counts['own']>=30 or counts['total']>=100:
         raise HTTPException(429,'오늘의 AI 사용량을 모두 사용했어요. 내일 다시 시도해 주세요.')
     connection.execute('INSERT INTO public.ai_calls(user_id,purpose) VALUES(%s,%s)',(user_id,purpose))
+
+
+def check_creation_quota(connection,user_id):
+    if is_admin(connection,user_id):return
+    connection.execute('SELECT pg_advisory_xact_lock(807125)')
+    count=connection.execute("""SELECT count(*) AS total,count(*) FILTER(WHERE user_id=%s) AS own FROM public.content_jobs j
+      WHERE created_at>now()-interval '24 hours' AND coalesce(data->>'cache_role','producer')='producer'
+      AND NOT EXISTS(SELECT 1 FROM public.app_admins a WHERE a.user_id=j.user_id)""",(user_id,)).fetchone()
+    if count['own']>=6 or count['total']>=15:raise HTTPException(429,'오늘의 새 콘텐츠 생성 한도에 도달했어요. 저장된 글은 계속 읽을 수 있어요.')
 
 
 def publish(connection,draft,kind):
@@ -56,23 +72,36 @@ def create_router(identity,database,profile):
         query:str=Field(min_length=2,max_length=90)
         kind:Kind
         reuse:bool=False
+        force_new:bool=False
     @router.post('/jobs')
     def create(body:NewJob,subject=Depends(identity),connection=Depends(database)):
-        user=profile(connection,subject,lock=True)
+        user=profile(connection,subject,lock=True);admin=is_admin(connection,user['id'])
+        query=body.query.strip()
+        if len(query)<2 or not normalize_query(query):raise HTTPException(422,'검색 개념을 두 글자 이상 적어 주세요.')
+        if body.force_new and not admin:raise HTTPException(403,'새로 생성하기는 관리자 전용이에요.')
+        if not admin:
+            day=datetime.now(ZoneInfo(user.get('timezone') or 'Asia/Seoul')).date()
+            plan=connection.execute('SELECT slots FROM public.discovery_days WHERE user_id=%s AND local_date=%s',(user['id'],day)).fetchone()
+            if not plan or not any(s['query']==query and s['kind']==body.kind for s in plan['slots']):
+                raise HTTPException(403,'오늘의 추천 주제에서 학습을 시작해 주세요.')
         old=connection.execute('SELECT * FROM public.content_jobs WHERE id=%s',(body.request_id,)).fetchone()
         if old:
-            if old['user_id']!=user['id'] or old['query']!=body.query.strip() or old['kind']!=body.kind:raise HTTPException(409,'다른 요청에 사용된 번호예요.')
+            if old['user_id']!=user['id'] or old['query']!=query or old['kind']!=body.kind or bool(old['data'].get('force_new'))!=body.force_new:raise HTTPException(409,'다른 요청에 사용된 번호예요.')
             return job_view(old)
-        if body.reuse:
-            existing=connection.execute('SELECT * FROM public.content_jobs WHERE user_id=%s AND query=%s AND kind=%s ORDER BY created_at DESC LIMIT 1',(user['id'],body.query.strip(),body.kind)).fetchone()
-            if existing:return job_view(existing)
-        if len(body.query.strip())<2:raise HTTPException(422,'검색어를 두 글자 이상 적어 주세요.')
         connection.execute('SELECT pg_advisory_xact_lock(807123)')
-        count=connection.execute('''SELECT count(*) AS total,count(*) FILTER(WHERE user_id=%s) AS own
-          FROM public.content_jobs WHERE created_at>now()-interval '24 hours' ''',(user['id'],)).fetchone()
-        if count['own']>=6 or count['total']>=15:raise HTTPException(429,'오늘의 새 콘텐츠 생성 한도에 도달했어요. 저장된 주제는 계속 학습할 수 있어요.')
-        row=connection.execute('INSERT INTO public.content_jobs(id,user_id,kind,query) VALUES(%s,%s,%s,%s) RETURNING *',
-                               (body.request_id,user['id'],body.kind,body.query.strip())).fetchone()
+        hit=None if body.force_new else find_exact(connection,query,body.kind)
+        key=cache_key(query,body.kind)+((':'+str(body.request_id)) if body.force_new else '')
+        cached=connection.execute("""SELECT g.*,j.stage,j.updated_at<now()-interval '180 seconds' AS stale
+          FROM public.shared_generation g LEFT JOIN public.content_jobs j ON j.id=g.job_id WHERE g.cache_key=%s FOR UPDATE OF g""",(key,)).fetchone()
+        waiting=bool(not hit and cached and not cached['topic_id'] and not cached['stale'] and cached['stage'] not in ('failed','blocked','done'))
+        role='reuse' if hit else 'waiting' if waiting else 'producer'
+        if role=='producer':check_creation_quota(connection,user['id'])
+        data={'cache_key':key,'cache_role':role,'force_new':body.force_new}
+        if hit:data['cache_hit']='exact'
+        row=connection.execute("""INSERT INTO public.content_jobs(id,user_id,kind,query,stage,data,topic_id)
+          VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING *""",(body.request_id,user['id'],body.kind,query,'done' if hit else 'waiting' if waiting else 'lookup',Jsonb(data),hit['id'] if hit else None)).fetchone()
+        if role=='producer':connection.execute("""INSERT INTO public.shared_generation(cache_key,job_id) VALUES(%s,%s)
+          ON CONFLICT(cache_key) DO UPDATE SET job_id=EXCLUDED.job_id,topic_id=NULL,updated_at=now()""",(key,row['id']))
         return job_view(row)
 
     @router.get('/jobs')
@@ -102,7 +131,7 @@ def create_router(identity,database,profile):
         data=row['data']; retries=data.get('retries',0)
         if retries>=2:raise HTTPException(429,'이 작업의 재시도 횟수를 모두 사용했어요. 다른 주제로 시작해 주세요.')
         stage=data.get('retry_stage') if row['stage']=='failed' else row['stage']
-        if stage not in ('search','media','candidates','generate','repair','verify','publish'):raise HTTPException(409,'이 결과는 자동으로 다시 게시할 수 없어요.')
+        if stage not in ('lookup','waiting','search','media','candidates','generate','repair','verify','publish'):raise HTTPException(409,'이 결과는 자동으로 다시 게시할 수 없어요.')
         data={**data,'retries':retries+1}
         return job_view(connection.execute('''UPDATE public.content_jobs SET stage=%s,running=false,run_token=NULL,error=NULL,data=%s,updated_at=now()
           WHERE id=%s RETURNING *''',(stage,Jsonb(data),job_id)).fetchone())
@@ -111,14 +140,41 @@ def create_router(identity,database,profile):
     def advance(job_id:UUID,subject=Depends(identity),connection=Depends(database)):
         row,user=owned(connection,subject,job_id,True)
         stage=row['stage']
+        key=row['data'].get('cache_key')
+        if key and stage!='done':
+            shared=connection.execute("""SELECT g.*,j.updated_at<now()-interval '180 seconds' AS stale,j.stage AS leader_stage
+              FROM public.shared_generation g LEFT JOIN public.content_jobs j ON j.id=g.job_id
+              WHERE g.cache_key=%s FOR UPDATE OF g""",(key,)).fetchone()
+            if shared and shared['topic_id']:return job_view(alias_done(connection,row,shared['topic_id'],'concurrent'))
+            if shared and shared['job_id']!=job_id:
+                if shared['stale'] or shared['leader_stage'] in ('failed','blocked'):
+                    check_creation_quota(connection,user['id'])
+                    connection.execute('UPDATE public.shared_generation SET job_id=%s,updated_at=now() WHERE cache_key=%s',(job_id,key))
+                    row=connection.execute("UPDATE public.content_jobs SET stage='lookup',data=jsonb_set(data,'{cache_role}','\"producer\"'),running=false,updated_at=now() WHERE id=%s RETURNING *",(job_id,)).fetchone();stage='lookup'
+                else:
+                    row=connection.execute("UPDATE public.content_jobs SET stage='waiting',running=false,updated_at=now() WHERE id=%s RETURNING *",(job_id,)).fetchone()
+                    return job_view(row)
         if row['running']:raise HTTPException(409,'이 작업은 이미 진행 중이에요. 상태를 새로고침해 주세요.')
-        if stage not in ('search','media','candidates','generate','repair','verify','publish'):return job_view(row)
+        if stage not in ('lookup','waiting','search','media','candidates','generate','repair','verify','publish'):return job_view(row)
         token=uuid4();data=dict(row['data'])
         if stage in ('candidates','generate','repair','verify'):reserve_call(connection,user['id'],'generation:'+stage)
         connection.execute('UPDATE public.content_jobs SET running=true,run_token=%s,error=NULL,updated_at=now() WHERE id=%s',(token,job_id))
         connection.commit()
         try:
-            if stage=='search':data.update(search_evidence(row['query'],row['kind']));next_stage='media'
+            if stage=='lookup':
+                next_stage='search';data['embedding_status']='not_configured'
+                if configured():
+                    try:
+                        reserve_call(connection,user['id'],'generation:embedding');connection.commit()
+                        data['query_embedding']=embed(row['query']);data['embedding_status']='ready'
+                        candidates=[] if data.get('force_new') else semantic_candidates(connection,data['query_embedding'],row['kind'])
+                        for candidate in candidates[:1]:
+                            reserve_call(connection,user['id'],'generation:dedup');connection.commit()
+                            if confirm_equivalence(row['query'],row['kind'],candidate):
+                                data['matched_topic_id']=candidate['id'];data['cache_hit']='semantic';next_stage='done';break
+                    except EmbeddingError:
+                        data['embedding_status']='unavailable'
+            elif stage=='search':data.update(search_evidence(row['query'],row['kind']));next_stage='media'
             elif stage=='media':
                 data['images']=find_images(data['sources'],row['query']);next_stage='candidates'
             elif stage=='candidates':
@@ -140,8 +196,15 @@ def create_router(identity,database,profile):
             else:next_stage='done'
             current,_=owned(connection,subject,job_id,True)
             if current['run_token']!=token:raise HTTPException(409,'작업 상태가 변경됐어요. 새로고침해 주세요.')
-            topic_id=publish(connection,data['draft'],row['kind']) if stage=='publish' else current['topic_id']
-            if topic_id:
+            if key:
+                shared=connection.execute('SELECT job_id FROM public.shared_generation WHERE cache_key=%s FOR UPDATE',(key,)).fetchone()
+                if not shared or shared['job_id']!=job_id:
+                    return job_view(connection.execute("UPDATE public.content_jobs SET stage='waiting',running=false,updated_at=now() WHERE id=%s RETURNING *",(job_id,)).fetchone())
+            topic_id=publish(connection,data['draft'],row['kind']) if stage=='publish' else data.get('matched_topic_id') or current['topic_id']
+            if topic_id and data.get('matched_topic_id'):add_alias(connection,topic_id,row['query'],row['kind'])
+            if topic_id and stage=='publish':register(connection,topic_id,row['query'],row['kind'],data.get('query_embedding'))
+            if topic_id and key:connection.execute('UPDATE public.shared_generation SET topic_id=%s,updated_at=now() WHERE cache_key=%s',(topic_id,key))
+            if topic_id and stage=='publish':
                 domain_names=next((x[2] for x in CATALOG if x[0]==row['query']),[])
                 connection.execute('''INSERT INTO public.topic_domains(topic_id,domain_id) SELECT %s,id FROM public.domains
                   WHERE name=ANY(%s) ON CONFLICT DO NOTHING''',(topic_id,domain_names))

@@ -10,15 +10,15 @@ from media_search import find_images,attach_images
 from content_generation import balanced_quizzes
 
 def main():
- parser=argparse.ArgumentParser();parser.add_argument('--email',required=True);args=parser.parse_args()
+ parser=argparse.ArgumentParser();parser.add_argument('--email',required=True);parser.add_argument('--query',action='append');args=parser.parse_args()
  load_dotenv(Path(__file__).with_name('.env'))
  with psycopg.connect(os.environ['DATABASE_URL'],sslmode='require',connect_timeout=10,row_factory=dict_row) as conn:
   user=conn.execute("SELECT u.id FROM public.users u JOIN auth.users a ON a.id::text=u.auth_subject::text WHERE a.email=%s",(args.email,)).fetchone()
   if not user:raise SystemExit('Named account not found; no edits.')
-  rows=conn.execute("""SELECT DISTINCT ON(t.id) t.id AS topic_id,a.*,j.query
+  rows=conn.execute("""SELECT DISTINCT ON(t.id) t.id AS topic_id,a.*,j.query,j.data->'selected_topic' AS selected_topic
     FROM public.topics t JOIN public.articles a ON a.topic_id=t.id JOIN public.content_jobs j ON j.topic_id=t.id
-    WHERE j.user_id=%s AND (j.query LIKE '%%카그라스%%' OR j.query='빛공해')
-    ORDER BY t.id,a.version DESC""",(user['id'],)).fetchall()
+    WHERE j.user_id=%s AND j.query=ANY(%s)
+    ORDER BY t.id,a.version DESC""",(user['id'],args.query or ['카그라스 증후군','빛공해'])).fetchall()
   for row in rows:
    if row['body'].get('presentation_version')==2 and row['body'].get('cover_image'):continue
    sources=conn.execute('SELECT * FROM public.sources WHERE article_id=%s ORDER BY id',(row['id'],)).fetchall()
@@ -26,7 +26,7 @@ def main():
    images=find_images(evidence,row['query'])
    if not images and row['body'].get('presentation_version')==2:
     print(row['query'],'no suitable media; text cover retained');continue
-   body=copy.deepcopy(row['body']);body['cards']=balanced_quizzes(body['cards']);attach_images(body,images);body['presentation_version']=2
+   body=copy.deepcopy(row['body']);body['cards']=balanced_quizzes(body['cards']);body['selected_topic']=row['selected_topic'];attach_images(body,images);body.pop('selected_topic',None);body['presentation_version']=2
    new=conn.execute("""INSERT INTO public.articles(topic_id,version,body,reading_minutes,generation_status)
       VALUES(%s,%s,%s,%s,'ready') RETURNING id""",(row['topic_id'],row['version']+1,Jsonb(body),row['reading_minutes'])).fetchone()
    conn.execute('''INSERT INTO public.sources(article_id,url,title,published_at,accessed_at,evidence_excerpt)
